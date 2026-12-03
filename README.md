@@ -166,12 +166,12 @@ Open `http://192.168.8.1` → **System → Advanced Settings** → **Install Now
 **2 — Install the package:**
 
 ```sh
-scp -O norypt-ghost_1.0.0-Script-Local.ipk root@192.168.8.1:/tmp/
-ssh root@192.168.8.1 opkg install /tmp/norypt-ghost_1.0.0-Script-Local.ipk
+scp -O norypt-ghost_1.1.0-Script-Local.ipk root@192.168.8.1:/tmp/
+ssh root@192.168.8.1 opkg install /tmp/norypt-ghost_1.1.0-Script-Local.ipk
 ```
 
 ```console
-Installing norypt-ghost (1.0.0) to root...
+Installing norypt-ghost (1.1.0) to root...
 Firmware 4.8.5 confirmed supported.
 Configuring norypt-ghost.
 norypt-ghost: setup complete (no-retention model).
