@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=norypt-ghost
-PKG_VERSION:=1.1.0
+PKG_VERSION:=1.1.1
 PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Norypt Team
@@ -120,7 +120,7 @@ _abort_model() {
 
 _abort_version() {
 	echo ""
-	echo "Norypt Ghost supports GL-E5800 firmware 4.8.3, 4.8.5 and 4.10.3."
+	echo "Norypt Ghost supports GL-E5800 firmware 4.8.3, 4.8.5, 4.10.3 and 4.10.4."
 	if [ -f /etc/glversion ]; then
 		echo "Detected firmware: $$(cat /etc/glversion)"
 	fi
@@ -143,7 +143,7 @@ fi
 if [ -f /etc/glversion ]; then
 	GL_VERSION="$$(cat /etc/glversion)"
 	case "$$GL_VERSION" in
-		4.8.3|4.8.5|4.10.3)
+		4.8.3|4.8.5|4.10.3|4.10.4)
 			echo "Firmware $$GL_VERSION confirmed supported."
 			;;
 		4.8.*|4.10.*)
@@ -241,6 +241,9 @@ uci -q commit wireless
 # Services were stopped/disabled in prerm (scripts are deleted by now);
 # sweep any rc.d symlinks left behind so nothing dangles.
 rm -f /etc/rc.d/S*norypt-ghost* /etc/rc.d/K*norypt-ghost*
+
+# Give GL-iNet's eSIM client its execute permission back (see ESIM_BLOCK).
+[ -f /etc/init.d/esim_lpa ] && chmod +x /etc/init.d/esim_lpa
 
 # Remove the weekly SMS wipe job.
 if [ -f /etc/crontabs/root ] && grep -q "norypt-ghost: weekly SMS wipe" /etc/crontabs/root; then

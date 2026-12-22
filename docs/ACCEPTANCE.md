@@ -21,7 +21,7 @@ These checks verify that the device hardware, dependencies, and GL-iNet environm
   - Record the modem model name (e.g., RG650V, EC25, EG95).
   - Run `AT+GSM_CMD="AT+QNWPREFCFG=?"` and record the response to confirm which RAT modes are supported.
   - Run `AT+GSM_CMD="AT+QNWPREFCFG=\"mode_pref\""` to read the current mode.
-  - Confirm the device accepts `AT+QNWPREFCFG="mode_pref",NR5G:LTE` (the factory-state RAT lock). If the exact token differs (e.g., your modem uses `AT+QCFG="nwscanmode"` instead), update `RAT_LOCK_APPLY` in `files/lib/norypt-ghost/functions.sh` to match.
+  - Confirm the device accepts `AT+QNWPREFCFG="mode_pref",LTE:NR5G` (the factory-state RAT lock). If the exact token differs (e.g., your modem uses `AT+QCFG="nwscanmode"` instead), update `RAT_LOCK_APPLY` in `files/lib/norypt-ghost/functions.sh` to match.
   - Fallback: If the above fails, try `AT+GSM_CMD="AT+QCFG=?"` and record the response; document the equivalent mode in a comment at the top of `functions.sh`.
 
 - [ ] **No-retention model (no factory capture)**
@@ -120,7 +120,7 @@ This section validates that a complete identity rotation works end-to-end: modem
 - [ ] **Verify RAT lock applied (2G/3G blocked, NR5G/LTE only)**
   - While the phone is still connected, SSH into the device.
   - Run `AT+GSM_CMD="AT+QNWPREFCFG=\"mode_pref\""` (or the fallback command if different for your modem).
-  - The response should read `NR5G:LTE` (or the equivalent for your modem), confirming that 2G and 3G are disabled.
+  - The response should read `LTE:NR5G` (or the equivalent for your modem), confirming that 2G and 3G are disabled.
   - If the response differs, the RAT lock was not applied; check the modem logs: `logread | grep -i "qnwprefcfg"`.
 
 - [ ] **Verify egress TTL is normalized to 64**

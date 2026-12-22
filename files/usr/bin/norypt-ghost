@@ -68,7 +68,12 @@ _print_status() {
     for _opt in randomize_on_boot randomize_mac randomize_ssid randomize_hostname randomize_password; do
         local _val
         _val=$(uci -q get "norypt-ghost.options.${_opt}" 2>/dev/null)
-        [ -z "$_val" ] && _val="1 (default)"
+        if [ -z "$_val" ]; then
+            case "$_opt" in
+                randomize_on_boot) _val="0 (default)" ;;
+                *)                 _val="1 (default)" ;;
+            esac
+        fi
         echo "  ${_opt}: ${_val}"
     done
 }
@@ -115,6 +120,18 @@ _run_check() {
         _pass "slot 2/eSIM IMEI readable and Luhn-valid"
     else
         _fail "cannot read a valid slot 2/eSIM IMEI via AT+EGMR"
+    fi
+
+    local _mode
+    _mode="$(READ_RAT_MODE)"
+    if ! _opt_enabled rat_lock; then
+        _warn "2G/3G block switched off (rat_lock=0)"
+    elif ! _rat_mode_safe "$_mode"; then
+        _fail "2G/3G not blocked, modem mode is '${_mode:-unreadable}' (run: norypt-ghost install)"
+    elif ! _slot_modes_safe; then
+        _fail "2G/3G block would be lost at the next restart (run: norypt-ghost install)"
+    else
+        _pass "2G/3G blocked (4G/5G only)"
     fi
 
     echo ""
@@ -173,10 +190,25 @@ _run_check() {
     else
         _warn "norypt-ghost-touch disabled (touchscreen trigger off)"
     fi
+    if [ -L /etc/rc.d/S09norypt-ghost-clean ] && [ ! -L /etc/rc.d/S9norypt-ghost-clean ]; then
+        _pass "log cleanup starts before the services that log"
+    else
+        _fail "log cleanup starts too late at boot (run: /etc/init.d/norypt-ghost-clean enable; norypt-ghost install)"
+    fi
+    if uci -q get norypt-ghost.options >/dev/null 2>&1; then
+        _pass "settings file present"
+    else
+        _fail "settings file missing — options cannot be saved (run: norypt-ghost install)"
+    fi
     # shellcheck source=/dev/null
     . /lib/norypt-ghost/clean.sh
     echo ""
     echo "Wireless identity:"
+    if _boot_rotation_on; then
+        _warn "boot rotation on — Wi-Fi name and password change at every reboot"
+    else
+        _pass "identity stable across reboots"
+    fi
     if GL_RANDOM_BSSID_ON; then
         _fail "GL-iNet BSSID randomization enabled — it will overwrite the coherent BSSIDs (run: norypt-ghost install)"
     else
@@ -397,6 +429,11 @@ esac
 case "$cmd" in
     install)
         # No-retention model: no factory capture. Setup only.
+        # uci cannot create a config file, only edit one: without this every
+        # setting below fails with "Entry not found" on a first install.
+        [ -f /etc/config/norypt-ghost ] || ( umask 077; : > /etc/config/norypt-ghost )
+        # 1.1.0 and older started the cleaner as S9, which sorts last.
+        rm -f /etc/rc.d/S9norypt-ghost-clean
         uci -q get norypt-ghost.options >/dev/null 2>&1 || {
             uci -c /etc/config set norypt-ghost.options=norypt-ghost
         }
@@ -407,6 +444,7 @@ case "$cmd" in
         # shellcheck source=/dev/null
         . /lib/norypt-ghost/clean.sh
         SMS_CRON_INSTALL
+        RAT_LOCK_APPLY || echo "norypt-ghost: 2G/3G block could not be applied — see: norypt-ghost check" >&2
         echo "norypt-ghost: setup complete (no-retention model)."
         echo "  Change identity on demand: norypt-ghost new-identity  (or the on-screen menu)."
         ;;

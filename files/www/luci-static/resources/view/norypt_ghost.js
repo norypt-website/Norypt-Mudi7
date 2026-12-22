@@ -171,7 +171,16 @@ return view.extend({
                 'type': 'checkbox', 'style': 'margin-right:6px',
                 'change': function() {
                     fs.exec(cmd, [ 'set:' + key + '=' + (cb.checked ? '1' : '0') ])
-                        .then(function() { flashSaved(_saved); })
+                        .then(function(res) {
+                            // fs.exec resolves on a non-zero exit too.
+                            if (res && res.code) {
+                                var msg = 'Setting could not be applied.';
+                                try { msg = JSON.parse(res.stdout).error || msg; } catch (e) {}
+                                window.alert(msg);
+                                return;
+                            }
+                            flashSaved(_saved);
+                        })
                         .catch(function(e) { console.error('set option failed:', e.message); });
                 }
             });

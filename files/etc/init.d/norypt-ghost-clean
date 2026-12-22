@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Norypt Ghost — ephemeral state service. Runs before gl_clients / dnsmasq /
 # gl-tertf so those daemons write to RAM from their first write.
+# Two digits on purpose: rc.d is run in name order, so "S9" would sort after
+# "S99" and run last.
 
 # shellcheck disable=SC2034
-START=9
+START=09
 # shellcheck disable=SC2034
 STOP=99
 
@@ -12,6 +14,7 @@ start() {
     # shellcheck source=/dev/null
     . /lib/norypt-ghost/clean.sh
     CLEAN_APPLY
+    RAT_LOCK_PERSIST   # before gl_cellular_manager (S23) sets the modem mode
 }
 
 stop() {

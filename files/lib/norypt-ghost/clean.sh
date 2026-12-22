@@ -22,7 +22,12 @@ _CLEAN_OPTIONAL_DIRS="/etc/vnstat"
 #   /data/data_ipa   IPA offload daemon log (client IPs/MACs, ~1 KB/s in debug)
 #   /data/data_tlpd  modem diagnostics log            (keeps tlpd_mode, tlpd_ctrl)
 #   /root/esim       eSIM client log + a copy of the slot IMEI (keeps ver, db)
-_VENDOR_DIRS="/data/data_ipa /data/data_tlpd /root/esim"
+#   /data/vendor/ramdump, /data/vendor/modem_crash_log
+#                    modem memory dumps after a modem crash, and the folder
+#                    GL's check_modem_crash.sh moves them to
+_RAMDUMP_DIR=/data/vendor/ramdump
+_CRASHLOG_DIR=/data/vendor/modem_crash_log
+_VENDOR_DIRS="/data/data_ipa /data/data_tlpd /root/esim $_RAMDUMP_DIR $_CRASHLOG_DIR"
 
 # Wi-Fi vendor logs on /data: hostapd/wpa_supplicant debug logs (every client
 # MAC and every rotated BSSID) and the driver script's command log.
@@ -98,6 +103,11 @@ _vendor_ram_back() {
     _ram_back_keep /data/data_ipa  16m ""
     _ram_back_keep /data/data_tlpd 16m "tlpd_mode tlpd_ctrl"
     _ram_back_keep /root/esim      4m  "ver db"
+    # GL creates the second folder only after a crash; create it now so the
+    # first dump already lands in RAM. A dump over the size limit is cut short.
+    [ -d "$_RAMDUMP_DIR" ] && mkdir -p "$_CRASHLOG_DIR"
+    _ram_back_keep "$_RAMDUMP_DIR"  16m ""
+    _ram_back_keep "$_CRASHLOG_DIR" 16m ""
 }
 
 # Wi-Fi daemons: no debug log file on flash. Applied before wifi starts at
@@ -164,13 +174,24 @@ CLOUD_BLOCK() {
 }
 
 # GL's eSIM client (LPA) sends the eSIM slot's IMEI to the eSIM provider's
-# server. Off and not started at boot (option block_esim, default on).
-# Without it, eSIM profiles cannot be downloaded or switched.
+# server. Off (option block_esim, default on): without it, eSIM profiles cannot
+# be downloaded or switched. Disabling the service is not enough, because
+# gl_cellular_manager runs "/etc/init.d/esim_lpa restart" itself whenever it
+# starts, so the script also loses its execute permission.
+_ESIM_INIT=/etc/init.d/esim_lpa
+
 ESIM_BLOCK() {
-    _opt_enabled block_esim || return 0
-    [ -x /etc/init.d/esim_lpa ] || return 0
-    /etc/init.d/esim_lpa enabled 2>/dev/null && /etc/init.d/esim_lpa disable >/dev/null 2>&1
-    _esim_running && /etc/init.d/esim_lpa stop >/dev/null 2>&1
+    [ -f "$_ESIM_INIT" ] || return 0
+    if ! _opt_enabled block_esim; then
+        # Unblocked by option: undo the permission change, if it is still there.
+        [ -x "$_ESIM_INIT" ] || { chmod +x "$_ESIM_INIT"; "$_ESIM_INIT" enable >/dev/null 2>&1; }
+        return 0
+    fi
+    if [ -x "$_ESIM_INIT" ]; then
+        "$_ESIM_INIT" disable >/dev/null 2>&1
+        _esim_running && "$_ESIM_INIT" stop >/dev/null 2>&1
+        chmod a-x "$_ESIM_INIT"
+    fi
     return 0
 }
 
@@ -376,6 +397,9 @@ CLEAN_APPLY() {
     # 6. Kernel crash recorder (mtdoops) off: it copies the kernel log tail to
     #    a flash partition on every oops, and keeps it across reboots/upgrades.
     grep -q '^mtdoops ' /proc/modules 2>/dev/null && rmmod mtdoops 2>/dev/null
+    #    The previous crash's log waits in pstore until gl_crash_log (S99)
+    #    copies it to the same partition: drop it first.
+    rm -f /sys/fs/pstore/* 2>/dev/null
     # 7. Vendor logs: Wi-Fi debug logs, IPA debug, nginx error log.
     _wifi_logs_off
     _ipa_debug_off
@@ -531,8 +555,8 @@ CLEAN_STATUS() {
     elif [ "$v" -gt 0 ]; then
         _st_warn "$v SMS stored with IMEI/IMSI headers (sms_wipe=0) — run: norypt-ghost wipe-sms"
     fi
-    if [ -x /etc/init.d/esim_lpa ]; then
-        if _esim_running || /etc/init.d/esim_lpa enabled 2>/dev/null; then
+    if [ -f "$_ESIM_INIT" ]; then
+        if _esim_running || [ -x "$_ESIM_INIT" ]; then
             if _opt_enabled block_esim; then
                 _st_fail "eSIM client on (sends the IMEI to the eSIM provider)"
             else
