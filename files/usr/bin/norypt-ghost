@@ -128,7 +128,7 @@ _run_check() {
         _warn "2G/3G block switched off (rat_lock=0)"
     elif ! _rat_mode_safe "$_mode"; then
         _fail "2G/3G not blocked, modem mode is '${_mode:-unreadable}' (run: norypt-ghost install)"
-    elif grep -q '"network_mode": *"AUTO"' "$_SLOT_MAP" 2>/dev/null; then
+    elif ! _slot_modes_safe; then
         _fail "2G/3G block would be lost at the next restart (run: norypt-ghost install)"
     else
         _pass "2G/3G blocked (4G/5G only)"

@@ -188,9 +188,17 @@ case "$1" in
         # respect the preference across reinstalls/upgrades).
         uci -q get norypt-ghost.options >/dev/null 2>&1 \
             || uci -q set norypt-ghost.options=norypt-ghost
+        _old=$(uci -q get "norypt-ghost.options.${_key}" 2>/dev/null)
         uci -q set "norypt-ghost.options.${_key}=${_val}"
         uci -q commit norypt-ghost
-        [ "$_key" = "rat_lock" ] && RAT_LOCK_APPLY
+        if [ "$_key" = "rat_lock" ]; then
+            if [ "$_val" = "0" ]; then
+                [ "$_old" = "0" ] || RAT_LOCK_LIFT
+            elif ! RAT_LOCK_APPLY; then
+                printf '{"error":"Saved, but the modem did not accept the 2G/3G block. It is NOT active."}\n'
+                exit 1
+            fi
+        fi
         printf '{"saved":true}\n'
         ;;
     log)

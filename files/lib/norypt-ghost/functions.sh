@@ -426,15 +426,36 @@ READ_MCC() {
 # undone at the next reboot or service restart.
 _SLOT_MAP=/etc/config/cellular/slot_map.json
 
-# Make GL's own setting match the rat_lock option. Only its "AUTO" is replaced:
-# a 4G-only or 5G-only choice made in the GL admin page already excludes 2G/3G.
-# Runs at S09 on every boot, before gl_cellular_manager (S23) reads the file.
-RAT_LOCK_PERSIST() {
-    local from='AUTO' to='LTE:NR5G'
+# Mode values that allow nothing older than 4G. One list for the modem's answer
+# and for GL's stored setting; anything else counts as unsafe.
+_RAT_SAFE='LTE|NR5G|LTE:NR5G|NR5G:LTE'
+
+# True if every network_mode stored by GL is safe (or there is no such file).
+_slot_modes_safe() {
     [ -f "$_SLOT_MAP" ] || return 0
-    _opt_enabled rat_lock || { from='LTE:NR5G'; to='AUTO'; }
-    grep -q "\"network_mode\": *\"$from\"" "$_SLOT_MAP" || return 0
-    sed -i "s/\(\"network_mode\": *\)\"$from\"/\1\"$to\"/g" "$_SLOT_MAP"
+    ! grep -o '"network_mode": *"[^"]*"' "$_SLOT_MAP" | grep -qvE "\"($_RAT_SAFE)\"\$"
+}
+
+# With rat_lock on, replace every unsafe network_mode in GL's own setting. A
+# 4G-only or 5G-only choice made in the GL admin page is kept. Runs at S09 on
+# every boot, before gl_cellular_manager (S23) reads the file.
+RAT_LOCK_PERSIST() {
+    _opt_enabled rat_lock || return 0
+    _slot_modes_safe && return 0
+    # Mark the safe values, rewrite the rest, unmark.
+    sed -i -E -e "s/(\"network_mode\": *)\"($_RAT_SAFE)\"/\1@\2@/g" \
+              -e 's/("network_mode": *)"[^"]*"/\1"LTE:NR5G"/g' \
+              -e 's/("network_mode": *)@([^@]*)@/\1"\2"/g' "$_SLOT_MAP"
+}
+
+# Lift the lock. Only for the user switching rat_lock off: no boot, install or
+# rotation path may ever loosen the modem mode.
+RAT_LOCK_LIFT() {
+    [ -f "$_SLOT_MAP" ] && sed -i 's/\("network_mode": *\)"LTE:NR5G"/\1"AUTO"/g' "$_SLOT_MAP"
+    case "$(READ_RAT_MODE)" in
+        LTE:NR5G|NR5G:LTE) _at 'AT+QNWPREFCFG="mode_pref",AUTO' >/dev/null 2>&1 ;;
+    esac
+    logger -t norypt-ghost "2G/3G block switched off by the user"
 }
 
 # The modem's current mode_pref value, e.g. AUTO or LTE:NR5G.
@@ -444,29 +465,23 @@ READ_RAT_MODE() {
 
 # True if a mode_pref value allows nothing older than 4G.
 _rat_mode_safe() {
-    case "$1" in
-        LTE|NR5G|LTE:NR5G|NR5G:LTE) return 0 ;;
-        *) return 1 ;;
-    esac
+    printf '%s\n' "$1" | grep -qxE "$_RAT_SAFE"
 }
 
 # Lock the modem to 5G-NR + LTE (block 2G/3G downgrade), now and for every
 # later start. Controlled by norypt-ghost.options.rat_lock (default on); with
-# the option off, a lock set by us is lifted. Logs and returns non-zero if the
-# modem does not end up in the wanted mode.
+# the option off, the mode is left alone. Logs and returns non-zero if the
+# modem or GL's stored setting does not end up in a safe mode.
 RAT_LOCK_APPLY() {
     local mode
+    _opt_enabled rat_lock || { logger -t norypt-ghost "rat_lock disabled by option"; return 0; }
     RAT_LOCK_PERSIST
     mode="$(READ_RAT_MODE)"
-    if ! _opt_enabled rat_lock; then
-        case "$mode" in LTE:NR5G|NR5G:LTE) _at 'AT+QNWPREFCFG="mode_pref",AUTO' >/dev/null 2>&1 ;; esac
-        logger -t norypt-ghost "rat_lock disabled by option"
-        return 0
+    if ! _rat_mode_safe "$mode"; then
+        _at 'AT+QNWPREFCFG="mode_pref",LTE:NR5G' >/dev/null 2>&1
+        mode="$(READ_RAT_MODE)"
     fi
-    _rat_mode_safe "$mode" && return 0
-    _at 'AT+QNWPREFCFG="mode_pref",LTE:NR5G' >/dev/null 2>&1
-    mode="$(READ_RAT_MODE)"
-    if _rat_mode_safe "$mode"; then
+    if _rat_mode_safe "$mode" && _slot_modes_safe; then
         logger -t norypt-ghost "RAT locked to $mode"
         return 0
     fi
