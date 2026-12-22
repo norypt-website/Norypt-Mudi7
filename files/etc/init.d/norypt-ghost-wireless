@@ -7,6 +7,7 @@
 # Modem operations (sim-swap Stage 2) are handled by norypt-ghost-sim-swap at START=25.
 #
 # Each feature can be toggled via /etc/config/norypt-ghost options section:
+#   uci set norypt-ghost.options.randomize_on_boot=1  # opt in (default off)
 #   uci set norypt-ghost.options.randomize_mac=0      # disable MAC rotation
 #   uci set norypt-ghost.options.randomize_ssid=0     # disable SSID rotation
 #   uci set norypt-ghost.options.randomize_hostname=0 # disable hostname rotation
@@ -24,7 +25,7 @@ start() {
     # A staged full-identity (new-identity) already wrote a coherent wireless
     # identity to UCI — do not clobber it with an independent random one.
     [ -f /etc/norypt-ghost.identity-pending ] && return 0
-    _opt_enabled randomize_on_boot || return 0
+    _boot_rotation_on || return 0
     _opt_enabled randomize_mac      && RANDOMIZE_MACADDR
     _opt_enabled randomize_ssid     && RANDOMIZE_SSID
     _opt_enabled randomize_hostname && RANDOMIZE_HOSTNAME

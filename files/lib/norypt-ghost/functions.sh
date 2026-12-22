@@ -111,6 +111,12 @@ _opt_enabled() {
     [ "$(uci -q get "norypt-ghost.options.$1" 2>/dev/null)" != "0" ]
 }
 
+# Boot rotation is opt-in: only an explicit 1 turns it on, so a missing setting
+# or settings file can never change the Wi-Fi name and password at a reboot.
+_boot_rotation_on() {
+    [ "$(uci -q get norypt-ghost.options.randomize_on_boot 2>/dev/null)" = "1" ]
+}
+
 # Return the active data SIM slot (1 or 2) without touching the AT interface.
 # Reads dds_id from UCI network config (updated by cellular_manager on DDS changes).
 READ_ACTIVE_SLOT() {
@@ -415,18 +421,56 @@ READ_MCC() {
     printf '%s' "$imsi" | cut -c1-3
 }
 
-# Lock the modem to 5G-NR + LTE (block 2G/3G downgrade). Controlled by
-# norypt-ghost.options.rat_lock (default on). Syntax confirmed on-device
-# against the RG650V before relied upon; logs and returns non-zero on failure.
+# GL's per-slot modem settings. gl_cellular_manager sends the network_mode in
+# here to the modem every time it starts, so a lock set only by AT command is
+# undone at the next reboot or service restart.
+_SLOT_MAP=/etc/config/cellular/slot_map.json
+
+# Make GL's own setting match the rat_lock option. Only its "AUTO" is replaced:
+# a 4G-only or 5G-only choice made in the GL admin page already excludes 2G/3G.
+# Runs at S09 on every boot, before gl_cellular_manager (S23) reads the file.
+RAT_LOCK_PERSIST() {
+    local from='AUTO' to='LTE:NR5G'
+    [ -f "$_SLOT_MAP" ] || return 0
+    _opt_enabled rat_lock || { from='LTE:NR5G'; to='AUTO'; }
+    grep -q "\"network_mode\": *\"$from\"" "$_SLOT_MAP" || return 0
+    sed -i "s/\(\"network_mode\": *\)\"$from\"/\1\"$to\"/g" "$_SLOT_MAP"
+}
+
+# The modem's current mode_pref value, e.g. AUTO or LTE:NR5G.
+READ_RAT_MODE() {
+    _at 'AT+QNWPREFCFG="mode_pref"' 2>/dev/null | tr -d '\r' | sed -n 's/^+QNWPREFCFG: "mode_pref",//p'
+}
+
+# True if a mode_pref value allows nothing older than 4G.
+_rat_mode_safe() {
+    case "$1" in
+        LTE|NR5G|LTE:NR5G|NR5G:LTE) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Lock the modem to 5G-NR + LTE (block 2G/3G downgrade), now and for every
+# later start. Controlled by norypt-ghost.options.rat_lock (default on); with
+# the option off, a lock set by us is lifted. Logs and returns non-zero if the
+# modem does not end up in the wanted mode.
 RAT_LOCK_APPLY() {
-    _opt_enabled rat_lock || { logger -t norypt-ghost "rat_lock disabled by option"; return 0; }
-    local out
-    out="$(_at 'AT+QNWPREFCFG="mode_pref",NR5G:LTE' 2>&1)"
-    if echo "$out" | grep -q "OK"; then
-        logger -t norypt-ghost "RAT locked to NR5G:LTE"
+    local mode
+    RAT_LOCK_PERSIST
+    mode="$(READ_RAT_MODE)"
+    if ! _opt_enabled rat_lock; then
+        case "$mode" in LTE:NR5G|NR5G:LTE) _at 'AT+QNWPREFCFG="mode_pref",AUTO' >/dev/null 2>&1 ;; esac
+        logger -t norypt-ghost "rat_lock disabled by option"
         return 0
     fi
-    logger -t norypt-ghost "RAT lock FAILED: $out"
+    _rat_mode_safe "$mode" && return 0
+    _at 'AT+QNWPREFCFG="mode_pref",LTE:NR5G' >/dev/null 2>&1
+    mode="$(READ_RAT_MODE)"
+    if _rat_mode_safe "$mode"; then
+        logger -t norypt-ghost "RAT locked to $mode"
+        return 0
+    fi
+    logger -t norypt-ghost "RAT lock FAILED: modem mode is '${mode:-unreadable}'"
     return 1
 }
 

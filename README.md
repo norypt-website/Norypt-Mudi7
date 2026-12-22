@@ -141,8 +141,8 @@ Norypt Ghost is a privacy-research and personal-privacy tool for people working 
 | | |
 |---|---|
 | **Device** | GL-iNet GL-E5800 (Mudi 7) |
-| **Firmware** | GL.iNet 4.8.3, 4.8.5 and 4.10.3 (OpenWrt 23.05.4) |
-| **Modem firmware** | `RG650VNA01ACR02A04G8G` (same revision string in 4.8.3, 4.8.5 and 4.10.3; the 4.10.3 baseband binary differs) |
+| **Firmware** | GL.iNet 4.8.3, 4.8.5, 4.10.3 and 4.10.4 (OpenWrt 23.05.4) |
+| **Modem firmware** | `RG650VNA01ACR02A04G8G` (same revision string in 4.8.3, 4.8.5 and 4.10.3; the 4.10.3 baseband binary differs). EU units: `RG650VEU00ADR02A04G8G` on 4.10.4 — `new-identity` confirmed |
 | **Architecture** | `aarch64_cortex-a53` |
 | **Required deps** | `luci-base`, `lua`, `luabitop`, `jsonfilter` — all present in stock firmware |
 | **Optional deps** | `qrencode` + `fbv`/`fbi` (on-screen join QR) |
@@ -154,6 +154,8 @@ The installer verifies the device model and firmware version before touching any
 > **Before upgrading, run `norypt-ghost prepare-upgrade`.** GL-iNet's *Keep Settings* backup copies `/etc/oui-tertf/client.db`, `/etc/gl_modem_traffic/` and the DPI databases from the *running* system, so without this the RAM-only connected-device history would be written into the new firmware's flash.
 >
 > **4.10.3 support** was verified by diffing the 4.10.3 and 4.8.5 system images (init order, AT tooling, UCI layout, keep-lists, new services). Confirm on your unit with `norypt-ghost check` after installing.
+>
+> **4.10.4 support** was checked on an EU unit: install, upgrade, `new-identity`, no-log coverage, and `norypt-ghost check` after a reboot.
 
 ---
 
@@ -166,12 +168,12 @@ Open `http://192.168.8.1` → **System → Advanced Settings** → **Install Now
 **2 — Install the package:**
 
 ```sh
-scp -O norypt-ghost_1.1.0-Script-Local.ipk root@192.168.8.1:/tmp/
-ssh root@192.168.8.1 opkg install /tmp/norypt-ghost_1.1.0-Script-Local.ipk
+scp -O norypt-ghost_1.1.1-Script-Local.ipk root@192.168.8.1:/tmp/
+ssh root@192.168.8.1 opkg install /tmp/norypt-ghost_1.1.1-Script-Local.ipk
 ```
 
 ```console
-Installing norypt-ghost (1.1.0) to root...
+Installing norypt-ghost (1.1.1) to root...
 Firmware 4.8.5 confirmed supported.
 Configuring norypt-ghost.
 norypt-ghost: setup complete (no-retention model).
@@ -364,7 +366,7 @@ Design rules, enforced automatically:
 
 | Priority | Service | What it does |
 |---|---|---|
-| **S9** | `norypt-ghost-clean` | Before any GL-iNet tracker starts: RAM-backs the syslog, `tmpfs`-mounts every present telemetry directory, disables dnsmasq query logging/caching |
+| **S09** | `norypt-ghost-clean` | Before any GL-iNet tracker starts: RAM-backs the syslog, `tmpfs`-mounts every present telemetry directory, disables dnsmasq query logging/caching |
 | **S10** | `norypt-ghost-wireless` | Boot rotation of MACs/SSID/hostname/passwords — *skipped* when a `new-identity` is staged, so it never clobbers the coherent identity |
 | **S23** | `gl_cellular_manager` | GL-iNet's modem init — the first point where the AT socket accepts commands |
 | **S25** | `norypt-ghost-sim-swap` | `new-identity` pending: verifies the pre-written IMEIs (rewrites with RF off only on mismatch). Sim-swap pending: RF off as soon as AT answers, writes + verifies the final IMEIs, RAT lock, RF on. Exits instantly on normal boots |
@@ -424,34 +426,35 @@ Common to both:
 
 ### RAT lock (2G/3G downgrade block)
 
-The classic IMSI-catcher technique is a **downgrade**: force the device onto 2G, where mutual authentication is absent and encryption is weak or off. Every IMEI write (`new-identity`, `rotate`, sim-swap Stage 2) issues:
+The classic IMSI-catcher technique is a **downgrade**: force the device onto 2G, where mutual authentication is absent and encryption is weak or off. From install on, the modem is locked to 5G NR / LTE:
 
 ```
-AT+QNWPREFCFG="mode_pref",NR5G:LTE
+AT+QNWPREFCFG="mode_pref",LTE:NR5G
 ```
 
-— locking the modem to 5G NR / LTE, so it can no longer silently fall back to GSM. Controlled by `rat_lock` (default **on**); disable it from LuCI or UCI for regions without LTE coverage.
+so it can no longer silently fall back to 2G or 3G. GL's cellular manager sends its own per-slot mode (`network_mode` in `/etc/config/cellular/slot_map.json`, stock value `AUTO`) to the modem at every start, which would undo the command, so that setting is changed too and re-checked at S09 on every boot. A 4G-only or 5G-only choice made in the GL admin page is kept. `norypt-ghost check` reads the mode back from the modem. After an uninstall the lock stays; choose *Auto* in the GL admin page to lift it. Controlled by `rat_lock` (default **on**); disable it from LuCI or UCI for regions without LTE coverage.
 
 ### No persistent connected-device logs
 
-Applied by `norypt-ghost-clean` at **S9**, before any tracking daemon starts:
+Applied by `norypt-ghost-clean` at **S09**, before any tracking daemon starts:
 
 - **System log stays in RAM.** Any flash `log_file` under `system.@system[0]` is unset — `logread` still works, nothing hits flash.
 - **System log file removed.** If a flash log file was configured, the old file is deleted and `logd` restarted; `check` also warns if remote syslog (`log_ip`) is set.
 - **`tmpfs` over every telemetry directory** (created if missing, so a daemon that creates it later still writes to RAM) — `/etc/oui-tertf` (client-MAC tracker) and `/etc/gl_modem_traffic` (per-SIM cellular data counters, which 4.10.x also copies to flash on every shutdown), plus `/etc/vnstat` when present. Each daemon keeps writing, believing it's on flash; the data evaporates every reboot. *(Side effect: GL-iNet's cellular data-usage counters reset at each reboot.)*
 - **DPI Flow Statistics off** (4.10.x) — it keeps a per-client MAC + app + bytes + timestamp database (`/etc/netifyd/traffic_data.db`) on flash. The cleaner disables it and deletes the database at every boot; `check` fails while it is enabled.
-- **Kernel crash recorder off** — `mtdoops` copies the kernel log tail to a flash partition on every oops and keeps it across reboots and upgrades; the cleaner unloads it.
+- **Kernel crash recorder off** — `mtdoops` copies the kernel log tail to a flash partition on every oops and keeps it across reboots and upgrades; the cleaner unloads it and drops any crash log waiting in `pstore`.
 - **Vendor logs on `/data` off.** That partition is not rewritten by firmware upgrades, and on a unit in use for months it held ~230 MB of logs:
   - Wi-Fi daemon (`hostapd`/`wpa_supplicant`) debug logs, with every client MAC and every rotated BSSID: file logging turned off in UCI, old files deleted.
   - Wi-Fi driver script command log (`qcacld32_commands.txt`): redirected to `/dev/null`.
   - IPA offload daemon log (`/data/data_ipa`, client addresses, ~1 KB/s in debug mode): debug off, directory RAM-backed.
   - Modem diagnostics log (`/data/data_tlpd`): RAM-backed.
+  - Modem crash dumps (`/data/vendor/ramdump`, `/data/vendor/modem_crash_log`): RAM-backed, up to 16 MB each, gone at the next reboot.
 - **eSIM client folder RAM-backed** (`/root/esim`): GL's eSIM client keeps a copy of the slot's IMEI and its own log there.
 - **Web server error log discarded.** GL copies nginx's RAM error log (client IPs) to `/etc/nginx/error.log` every 10 minutes and at shutdown; the RAM log now points to `/dev/null` and the flash copy stays empty.
 - **Old SIMs forgotten.** GL keeps per-SIM settings and APN history keyed by ICCID for every SIM ever inserted. `new-identity` keeps only the inserted SIM(s), sim-swap Stage 1 forgets the outgoing SIM entirely, and `norypt-ghost forget-sims` does it on demand.
 - **GoodCloud off.** GL's cloud management and its remote-terminal client are disabled at every boot (option `block_cloud`, default on; LuCI toggle under Security).
 - **SMS wiped weekly and on every identity change.** GL stores every SMS (inbox, sent, drafts, send queue) as a file under `/etc/spool/sms`, and each file's header records the device IMEI and the SIM IMSI at that moment, so old messages bridge identities. Every Sunday at 04:00, on `new-identity` and on sim-swap Stage 1, each message is overwritten and deleted (with eMMC discard), and the SIM and modem message stores are emptied. Option `sms_wipe`, default on; LuCI toggle plus a **Wipe all SMS now** button; `norypt-ghost wipe-sms` on demand.
-- **eSIM client off.** GL's eSIM client (LPA) sends the eSIM slot's IMEI to the eSIM provider's server, so it is disabled at every boot (option `block_esim`, default on; LuCI toggle under Security). Untick it to download or switch eSIM profiles.
+- **eSIM client off.** GL's eSIM client (LPA) sends the eSIM slot's IMEI to the eSIM provider's server, so it is disabled, and its start script made non-executable because GL's cellular manager otherwise starts it again (option `block_esim`, default on; LuCI toggle under Security). Untick it to download or switch eSIM profiles.
 - **No IMEI on flash, ever.** The `new-identity` boot check stores only the profile id and a 4-hex check tag (16 bits, not reversible to an IMEI); the on-screen handoff file holds only the last three digits.
 - **Deleted with TRIM.** Install, `wipe-logs` and `prepare-upgrade` remount the ext4 partitions with `discard` while deleting, so the eMMC is told the freed blocks are unused. Physical erasure is up to the eMMC controller.
 - **dnsmasq** runs with `logqueries=0` and `cachelocal=0` — no per-client DNS query log, no persisted cache.
@@ -568,7 +571,7 @@ make package/norypt-ghost/compile V=s
 The build job **depends on the test job** — shellcheck, the profile/coherence validator (in release mode, so an unverified TAC fails the build), and the Lua + Python unit suites all gate every artifact. On a `v*.*.*` tag both IPKs are attached to a GitHub Release:
 
 ```sh
-git tag v1.1.0 && git push origin v1.1.0
+git tag v1.1.1 && git push origin v1.1.1
 ```
 
 Full release procedure: [docs/RELEASING.md](docs/RELEASING.md).
@@ -675,7 +678,7 @@ Norypt-Mudi7/
     │   ├── clean.sh              telemetry tmpfs + no-persistent-logs guarantee
     │   ├── imei_generate.lua     IMEI generator (profile TAC / random / deterministic)
     │   └── luhn.lua              Luhn checksum module
-    ├── etc/init.d/               five services: clean (S9), wireless (S10),
+    ├── etc/init.d/               five services: clean (S09), wireless (S10),
     │                             sim-swap stage 2 (S25), ttl (S45), touch (S81)
     ├── usr/share/norypt-ghost/
     │   ├── profiles.json         coherent device-profile catalog (verified TACs)
