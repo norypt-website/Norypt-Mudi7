@@ -88,6 +88,7 @@ Norypt Ghost is a privacy-research and personal-privacy tool for people working 
 
 ## Table of Contents
 
+- [What's new in 1.1.1](#whats-new-in-111)
 - [Feature Matrix](#feature-matrix)
 - [Compatibility](#compatibility)
 - [Quick Start](#quick-start)
@@ -115,6 +116,24 @@ Norypt Ghost is a privacy-research and personal-privacy tool for people working 
 
 ---
 
+## What's new in 1.1.1
+
+**Upgrade if you run 1.1.0.** On a first install, 1.1.0 never created its settings file, so the Wi-Fi name and password changed at every reboot and no option could be saved.
+
+| | Change |
+|---|---|
+| 🛡️ **2G/3G block now lasts** | GL's cellular manager reset the modem to automatic mode at every start, which silently lifted the block. It is now also set in GL's own modem settings, applied right at install, and never loosened by a reboot, install or rotation. LuCI reports an error if the modem refuses it |
+| 📴 **eSIM client stays off** | GL's cellular manager restarted the client even when its service was disabled. Its start script can no longer be run while `block_esim` is on |
+| 🧹 **Log cleanup runs early** | The cleaner was meant to run first at boot but ran last, so some history could reach flash for a moment at each start. It now runs before the services that log |
+| 💥 **Crash dumps off flash** | Modem crash dumps stay in RAM, and a kernel crash log is dropped before the firmware copies it to flash |
+| ⚙️ **Settings file on first install** | Created by the installer. Boot rotation now needs an explicit opt-in, so a missing setting can never change your Wi-Fi |
+| 🩺 **Stricter health check** | Reads the network mode back from the modem and checks the boot order, the settings file and boot rotation |
+| 📦 **Firmware 4.10.4** | Supported, checked on an EU unit (RG650V-EU modem) |
+
+To upgrade, install the new package over the old one (see [Quick Start](#quick-start)). Your current identity and settings are kept.
+
+---
+
 ## Feature Matrix
 
 | | Feature | What it does |
@@ -123,13 +142,13 @@ Norypt Ghost is a privacy-research and personal-privacy tool for people working 
 | 🎭 | **Profile catalog** | Six real-phone archetypes (Apple / Samsung, EU + US) with **verified TACs** and vendor-matched OUIs — the presented identity is internally consistent at every layer |
 | 📡 | **Dual IMEI rotation** | Both modem slots (SIM 1 + SIM 2/eSIM) rotated independently via `AT+EGMR`, persisted to modem NV |
 | 🔀 | **Three IMEI modes** | Per-slot **Random** (Luhn-valid, band-matched TAC), **Deterministic** (stable per-SIM), or **Static** (user-supplied) |
-| 🛡️ | **RAT lock** | Modem locked to 5G NR / LTE, blocking the 2G downgrade IMSI-catchers rely on to strip authentication |
+| 🛡️ | **RAT lock** | Modem locked to 5G NR / LTE across reboots, blocking the 2G downgrade IMSI-catchers rely on to strip authentication |
 | 🔁 | **Two-stage SIM swap** | Throwaway IMEIs written before poweroff, final IMEIs on next boot *before* first attach — neither real identity bridges the swap |
 | 🧹 | **No connected-device logs** | Syslog, DNS query log, DHCP leases, client-MAC DB, and bandwidth stats all RAM-backed — nothing about a client reaches flash |
 | 🕳️ | **No-retention model** | No factory/original identity is ever captured, stored, or recoverable — there is nothing on flash that bridges an old identity to a new one |
 | 🥷 | **TTL normalization** | Egress TTL/hop-limit pinned to 64, so forwarded client traffic stays consistent with the single-device profile the tool presents |
 | 🔑 | **Host-key rotation** | SSH host keys and the GL admin (nginx) + LuCI TLS certs regenerated — permanent identifiers that survive every lesser rotation |
-| 🩺 | **Health check** | `norypt-ghost check` — read-only self-test of modem, generator, services, and the no-logs guarantee; non-zero exit on failure |
+| 🩺 | **Health check** | `norypt-ghost check` — read-only self-test of modem, 2G/3G block, generator, services, boot order, and the no-logs guarantee; non-zero exit on failure |
 | 🖥️ | **Three control surfaces** | CLI over SSH, a LuCI admin page, and an on-device touchscreen menu (2-second clock long-press) |
 | 📶 | **Network visibility** | Per-slot registration state, operator, and signal in both CLI and LuCI |
 | 🖼️ | **Splash screens** | Six full-screen status frames written straight to the framebuffer during operations |
@@ -144,7 +163,7 @@ Norypt Ghost is a privacy-research and personal-privacy tool for people working 
 | **Firmware** | GL.iNet 4.8.3, 4.8.5, 4.10.3 and 4.10.4 (OpenWrt 23.05.4) |
 | **Modem firmware** | `RG650VNA01ACR02A04G8G` (same revision string in 4.8.3, 4.8.5 and 4.10.3; the 4.10.3 baseband binary differs). EU units: `RG650VEU00ADR02A04G8G` on 4.10.4 — `new-identity` confirmed |
 | **Architecture** | `aarch64_cortex-a53` |
-| **Required deps** | `luci-base`, `lua`, `luabitop`, `jsonfilter` — all present in stock firmware |
+| **Required deps** | `luci-base`, `lua`, `luabitop`, `jsonfilter` — all bundled with the firmware; LuCI has to be enabled first ([Quick Start](#quick-start), step 1) |
 | **Optional deps** | `qrencode` + `fbv`/`fbi` (on-screen join QR) |
 
 The installer verifies the device model and firmware version before touching anything. Unknown firmware prompts for confirmation on interactive SSH installs; non-interactive installs on unknown firmware abort safely.
@@ -205,7 +224,7 @@ The admin page lives under **Services → Norypt Ghost** in LuCI.
 | **Actions** | **New Identity** (primary, double-confirmed — full rotation + reboot), then the advanced partial actions: Rotate IMEIs, Rotate Wireless/System, SIM Swap |
 | **IMEI** | Current IMEI per slot, IMSI, and live network state (registration / operator / signal, loaded asynchronously) |
 | **Wireless/System Identity** | Current SSID, all nine MACs/BSSIDs, hostname, and the main/guest passwords (masked, with Show/Hide) |
-| **Rotation Options** | Per-feature checkboxes; per-slot IMEI mode radios with inline-validated static fields; re-attach timeout; touchscreen trigger. A separate **Security / Region** section holds the RAT lock and default region. Every control saves instantly |
+| **Rotation Options** | Per-feature checkboxes; per-slot IMEI mode radios with inline-validated static fields; re-attach timeout; touchscreen trigger. A separate **Security / Region** section holds the 2G/3G block, GoodCloud, eSIM client and SMS wipe switches, and the default region. Every control saves instantly |
 | **Last Command Log** | Output of the most recent operation (`/tmp/norypt-ghost.log`) |
 
 > Screenshots are intentionally not committed — the admin page displays live IMEIs, IMSIs, and BSSIDs, and publishing a real unit's would expose them permanently.
@@ -275,12 +294,14 @@ Modem:
   PASS  gl_modem present
   PASS  AT socket present (/tmp/modem.CPU.AT.sock)
   PASS  modem answers AT commands
-  PASS  IMEI readable (slot 1: <current IMEI>)
+  PASS  slot 1 IMEI readable and Luhn-valid
+  PASS  slot 2/eSIM IMEI readable and Luhn-valid
+  PASS  2G/3G blocked (4G/5G only)
 
 IMEI generator:
-  PASS  lua generator produces valid IMEIs (sample: <generated>)
-  PASS  TAC pool present
-  PASS  OUI pool present
+  PASS  generator produces Luhn-valid IMEIs on catalog TACs
+  PASS  TAC pool present (4 TACs)
+  PASS  OUI pool present (20 router identities)
 
 Splash frames:
   PASS  all 6 frames present
@@ -291,13 +312,24 @@ Services:
   PASS  norypt-ghost-wireless enabled
   PASS  norypt-ghost-sim-swap enabled
   PASS  norypt-ghost-touch enabled and running
+  PASS  log cleanup starts before the services that log
+  PASS  settings file present
+
+Wireless identity:
+  PASS  identity stable across reboots
+  PASS  GL-iNet BSSID randomization off (radios and interfaces)
+
+No-log:
   PASS  syslog not persisted to flash
   PASS  /etc/oui-tertf is RAM-backed
+  ...
+  PASS  GoodCloud remote management off
+  PASS  eSIM client off
 
 Result: all checks passed.
 ```
 
-**Exit code is non-zero if anything FAILs** — including a broken no-logs guarantee — so it works as a scripted gate.
+**Exit code is non-zero if anything FAILs** — including a lifted 2G/3G block or a broken no-logs guarantee — so it works as a scripted gate.
 
 ---
 
@@ -432,7 +464,9 @@ The classic IMSI-catcher technique is a **downgrade**: force the device onto 2G,
 AT+QNWPREFCFG="mode_pref",LTE:NR5G
 ```
 
-so it can no longer silently fall back to 2G or 3G. GL's cellular manager sends its own per-slot mode (`network_mode` in `/etc/config/cellular/slot_map.json`, stock value `AUTO`) to the modem at every start, which would undo the command, so that setting is changed too and re-checked at S09 on every boot. A 4G-only or 5G-only choice made in the GL admin page is kept. `norypt-ghost check` reads the mode back from the modem. After an uninstall the lock stays; choose *Auto* in the GL admin page to lift it. Controlled by `rat_lock` (default **on**); disable it from LuCI or UCI for regions without LTE coverage.
+so it can no longer silently fall back to 2G or 3G. GL's cellular manager sends its own per-slot mode (`network_mode` in `/etc/config/cellular/slot_map.json`, stock value `AUTO`) to the modem at every start, which would undo the command, so that setting is changed too and re-checked at S09 on every boot. Any stored mode that would allow 2G or 3G is replaced; a 4G-only or 5G-only choice made in the GL admin page is kept. `norypt-ghost check` reads the mode back from the modem. After an uninstall the lock stays; choose *Auto* in the GL admin page to lift it.
+
+Controlled by `rat_lock` (default **on**). For regions without LTE coverage, switch it off in LuCI, or over SSH with `/usr/libexec/norypt-ghost set:rat_lock=0`. Changing the UCI value by hand stops the lock from being re-applied but does not lift it: nothing except that switch ever loosens the modem mode.
 
 ### No persistent connected-device logs
 
@@ -522,6 +556,9 @@ config norypt-ghost 'options'
     option touch_enabled        '1'        # touchscreen menu trigger preference
     option rat_lock             '1'        # lock modem to 5G NR/LTE; blocks 2G/3G downgrade
     option default_region       'NA'       # NA | EU — profile region when no SIM/MCC is readable
+    option block_cloud          '1'        # keep GoodCloud and its remote terminal off
+    option block_esim           '1'        # keep GL's eSIM client off (no eSIM download/switch while on)
+    option sms_wipe             '1'        # delete all SMS weekly and on every identity change
 ```
 
 All values are editable from LuCI (applied instantly) or via `uci set norypt-ghost.options.<name>=<value> && uci commit norypt-ghost`. Every value is validated server-side — malformed input is rejected, never written to the modem.
@@ -600,7 +637,7 @@ Full release procedure: [docs/RELEASING.md](docs/RELEASING.md).
 opkg remove norypt-ghost
 ```
 
-`prerm` stops and disables all services; `postrm` re-enables GL-iNet's BSSID randomization and clears runtime state.
+`prerm` stops and disables all services; `postrm` re-enables GL-iNet's BSSID randomization, lets the eSIM client be started again, and clears runtime state. The 2G/3G block stays; choose *Auto* in the GL admin page to lift it.
 
 **There is no factory identity to restore** — the no-retention model never stored one, so removal simply leaves the device on its **current** identity. If you want to return to a stock-like state, run a normal GL-iNet factory reset from the device UI (that regenerates the vendor's own identifiers); Norypt Ghost has no copy of your original values to write back.
 
@@ -632,7 +669,9 @@ Hard-won knowledge from bricking-adjacent experiments on the RG650V-NA — none 
 
 **Implemented and host-tested.** The full hardening suite — profile catalog, `new-identity`, RAT lock, no-persistent-logs, no-retention model, TTL normalization, host-key rotation, on-device touchscreen menu, LuCI controls — is complete, reviewed, and green in CI (shellcheck, profile/coherence validator in release mode, Lua + Python unit suites).
 
-**On-device acceptance is the remaining gate.** AT writes, IMEI persistence, and the framebuffer cannot be validated off-hardware. Run **[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)** on a real Mudi 7 before considering this shipped — it also confirms the handful of device facts the code adapts to (exact `AT+QNWPREFCFG` syntax, `openssl`/`qrencode` availability, the real telemetry paths, and the firewall backend).
+**Run on real hardware.** On an EU unit with firmware 4.10.4: install, upgrade, `new-identity`, reboots, and a clean health check. SIM swap has not been run on that unit yet.
+
+**Full on-device acceptance is the remaining gate.** AT writes, IMEI persistence, and the framebuffer cannot be validated off-hardware. Run **[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)** on a real Mudi 7 before considering this shipped — it also confirms the handful of device facts the code adapts to (exact `AT+QNWPREFCFG` syntax, `openssl`/`qrencode` availability, the real telemetry paths, and the firewall backend).
 
 ---
 
