@@ -122,7 +122,7 @@ Norypt Ghost is a privacy-research and personal-privacy tool for people working 
 
 | | Change |
 |---|---|
-| 🛡️ **2G/3G block now lasts** | GL's cellular manager reset the modem to automatic mode at every start, which silently lifted the block. It is now also set in GL's own modem settings, applied right at install, and never loosened by a reboot, install or rotation. LuCI reports an error if the modem refuses it |
+| 🛡️ **2G/3G block now lasts** | GL's cellular manager reset the modem to automatic mode at every start, which silently lifted the block. It is now also set in GL's own modem settings, and a small service re-applies it at every start, with or without a SIM. No reboot, install or rotation loosens it. LuCI reports an error if the modem refuses it |
 | 📴 **eSIM client stays off** | GL's cellular manager restarted the client even when its service was disabled. Its start script can no longer be run while `block_esim` is on |
 | 🧹 **Log cleanup runs early** | The cleaner was meant to run first at boot but ran last, so some history could reach flash for a moment at each start. It now runs before the services that log |
 | 💥 **Crash dumps off flash** | Modem crash dumps stay in RAM, and a kernel crash log is dropped before the firmware copies it to flash |
@@ -296,7 +296,7 @@ Modem:
   PASS  modem answers AT commands
   PASS  slot 1 IMEI readable and Luhn-valid
   PASS  slot 2/eSIM IMEI readable and Luhn-valid
-  PASS  2G/3G blocked (4G/5G only)
+  PASS  2G/3G blocked on both SIM slots (4G/5G only)
 
 IMEI generator:
   PASS  generator produces Luhn-valid IMEIs on catalog TACs
@@ -311,6 +311,8 @@ Services:
   PASS  norypt-ghost-clean enabled
   PASS  norypt-ghost-wireless enabled
   PASS  norypt-ghost-sim-swap enabled
+  PASS  norypt-ghost-rat enabled
+  PASS  2G/3G guard running
   PASS  norypt-ghost-touch enabled and running
   PASS  log cleanup starts before the services that log
   PASS  settings file present
@@ -401,6 +403,7 @@ Design rules, enforced automatically:
 | **S09** | `norypt-ghost-clean` | Before any GL-iNet tracker starts: RAM-backs the syslog, `tmpfs`-mounts every present telemetry directory, disables dnsmasq query logging/caching |
 | **S10** | `norypt-ghost-wireless` | Boot rotation of MACs/SSID/hostname/passwords — *skipped* when a `new-identity` is staged, so it never clobbers the coherent identity |
 | **S23** | `gl_cellular_manager` | GL-iNet's modem init — the first point where the AT socket accepts commands |
+| **S24** | `norypt-ghost-rat` | Applies the 2G/3G block as soon as the modem answers, then keeps checking it (procd-managed, auto-respawns) |
 | **S25** | `norypt-ghost-sim-swap` | `new-identity` pending: verifies the pre-written IMEIs (rewrites with RF off only on mismatch). Sim-swap pending: RF off as soon as AT answers, writes + verifies the final IMEIs, RAT lock, RF on. Exits instantly on normal boots |
 | **S45** | `norypt-ghost-ttl` | Normalizes egress TTL/hop-limit to 64 (`nft`, falling back to `iptables`/`ip6tables`) |
 | **S80** | `gl_screen` | GL-iNet's touchscreen UI daemon |
@@ -464,7 +467,7 @@ The classic IMSI-catcher technique is a **downgrade**: force the device onto 2G,
 AT+QNWPREFCFG="mode_pref",LTE:NR5G
 ```
 
-so it can no longer silently fall back to 2G or 3G. GL's cellular manager sends its own per-slot mode (`network_mode` in `/etc/config/cellular/slot_map.json`, stock value `AUTO`) to the modem at every start, which would undo the command, so that setting is changed too and re-checked at S09 on every boot. Any stored mode that would allow 2G or 3G is replaced; a 4G-only or 5G-only choice made in the GL admin page is kept. `norypt-ghost check` reads the mode back from the modem. After an uninstall the lock stays; choose *Auto* in the GL admin page to lift it.
+so it can no longer silently fall back to 2G or 3G. GL's cellular manager sends its own per-slot mode (`network_mode` in `/etc/config/cellular/slot_map.json`, stock value `AUTO`) to the modem at every start, which would undo the command, so that setting is changed too and re-checked at S09 on every boot. Any stored mode that would allow 2G or 3G is replaced; a 4G-only or 5G-only choice made in the GL admin page is kept. The modem itself also comes up in automatic mode after a full restart, and without a SIM GL's manager never sends the setting, so the `norypt-ghost-rat` service applies the block as soon as the modem answers and re-checks it every few seconds. The modem does not accept commands during the first seconds of a start, so the block cannot cover that moment. The modem keeps this mode per SIM slot, so both slots are locked, also an empty one. `norypt-ghost check` reads both back from the modem. After an uninstall the lock stays; choose *Auto* in the GL admin page to lift it.
 
 Controlled by `rat_lock` (default **on**). For regions without LTE coverage, switch it off in LuCI, or over SSH with `/usr/libexec/norypt-ghost set:rat_lock=0`. Changing the UCI value by hand stops the lock from being re-applied but does not lift it: nothing except that switch ever loosens the modem mode.
 
@@ -717,7 +720,7 @@ Norypt-Mudi7/
     │   ├── clean.sh              telemetry tmpfs + no-persistent-logs guarantee
     │   ├── imei_generate.lua     IMEI generator (profile TAC / random / deterministic)
     │   └── luhn.lua              Luhn checksum module
-    ├── etc/init.d/               five services: clean (S09), wireless (S10),
+    ├── etc/init.d/               six services: clean (S09), wireless (S10), rat (S24),
     │                             sim-swap stage 2 (S25), ttl (S45), touch (S81)
     ├── usr/share/norypt-ghost/
     │   ├── profiles.json         coherent device-profile catalog (verified TACs)

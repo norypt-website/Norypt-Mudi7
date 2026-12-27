@@ -30,15 +30,19 @@ scp -O "$REPO/files/etc/init.d/norypt-ghost-sim-swap"      "$HOST:/etc/init.d/no
 scp -O "$REPO/files/etc/init.d/norypt-ghost-clean"         "$HOST:/etc/init.d/norypt-ghost-clean"
 scp -O "$REPO/files/etc/init.d/norypt-ghost-touch"         "$HOST:/etc/init.d/norypt-ghost-touch"
 scp -O "$REPO/files/etc/init.d/norypt-ghost-ttl"           "$HOST:/etc/init.d/norypt-ghost-ttl"
+scp -O "$REPO/files/etc/init.d/norypt-ghost-rat"           "$HOST:/etc/init.d/norypt-ghost-rat"
 ssh "$HOST" 'chmod +x /etc/init.d/norypt-ghost-wireless /etc/init.d/norypt-ghost-sim-swap \
         /etc/init.d/norypt-ghost-clean /etc/init.d/norypt-ghost-touch /etc/init.d/norypt-ghost-ttl \
+        /etc/init.d/norypt-ghost-rat \
     && rm -f /etc/rc.d/S*norypt-ghost-wireless /etc/rc.d/S*norypt-ghost-sim-swap \
         /etc/rc.d/S*norypt-ghost-clean /etc/rc.d/S*norypt-ghost-touch \
     && /etc/init.d/norypt-ghost-wireless enable \
     && /etc/init.d/norypt-ghost-sim-swap enable \
     && /etc/init.d/norypt-ghost-clean enable \
     && /etc/init.d/norypt-ghost-touch enable \
-    && /etc/init.d/norypt-ghost-ttl enable'
+    && /etc/init.d/norypt-ghost-ttl enable \
+    && /etc/init.d/norypt-ghost-rat enable \
+    && /etc/init.d/norypt-ghost-rat restart'
 
 # Data pools and splash frames
 scp -O "$REPO/files/usr/share/norypt-ghost/tac_pool.json" "$HOST:/usr/share/norypt-ghost/tac_pool.json"

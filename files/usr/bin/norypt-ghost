@@ -122,16 +122,17 @@ _run_check() {
         _fail "cannot read a valid slot 2/eSIM IMEI via AT+EGMR"
     fi
 
-    local _mode
-    _mode="$(READ_RAT_MODE)"
+    local _mode _mode2
+    _mode="$(READ_RAT_MODE 1)"
+    _mode2="$(READ_RAT_MODE 2)"
     if ! _opt_enabled rat_lock; then
         _warn "2G/3G block switched off (rat_lock=0)"
-    elif ! _rat_mode_safe "$_mode"; then
-        _fail "2G/3G not blocked, modem mode is '${_mode:-unreadable}' (run: norypt-ghost install)"
+    elif ! _rat_mode_safe "$_mode" || ! _rat_mode_safe "$_mode2"; then
+        _fail "2G/3G not blocked, modem mode is '${_mode:-unreadable}' (slot 1) / '${_mode2:-unreadable}' (slot 2) (run: norypt-ghost install)"
     elif ! _slot_modes_safe; then
         _fail "2G/3G block would be lost at the next restart (run: norypt-ghost install)"
     else
-        _pass "2G/3G blocked (4G/5G only)"
+        _pass "2G/3G blocked on both SIM slots (4G/5G only)"
     fi
 
     echo ""
@@ -174,13 +175,18 @@ _run_check() {
     echo ""
     echo "Services:"
     local _svc
-    for _svc in norypt-ghost-clean norypt-ghost-wireless norypt-ghost-sim-swap; do
+    for _svc in norypt-ghost-clean norypt-ghost-wireless norypt-ghost-sim-swap norypt-ghost-rat; do
         if ls /etc/rc.d/S*"${_svc}" >/dev/null 2>&1; then
             _pass "${_svc} enabled"
         else
             _fail "${_svc} not enabled (run: /etc/init.d/${_svc} enable)"
         fi
     done
+    if /etc/init.d/norypt-ghost-rat running 2>/dev/null; then
+        _pass "2G/3G guard running"
+    else
+        _fail "2G/3G guard not running (run: /etc/init.d/norypt-ghost-rat start)"
+    fi
     if ls /etc/rc.d/S*norypt-ghost-touch >/dev/null 2>&1; then
         if pidof norypt-ghost-touch >/dev/null 2>&1; then
             _pass "norypt-ghost-touch enabled and running"

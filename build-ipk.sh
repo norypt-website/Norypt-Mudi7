@@ -71,6 +71,7 @@ install -m 0755 "$REPO/files/etc/init.d/norypt-ghost-sim-swap"      "$STAGING/et
 install -m 0755 "$REPO/files/etc/init.d/norypt-ghost-clean"         "$STAGING/etc/init.d/norypt-ghost-clean"
 install -m 0755 "$REPO/files/etc/init.d/norypt-ghost-touch"         "$STAGING/etc/init.d/norypt-ghost-touch"
 install -m 0755 "$REPO/files/etc/init.d/norypt-ghost-ttl"           "$STAGING/etc/init.d/norypt-ghost-ttl"
+install -m 0755 "$REPO/files/etc/init.d/norypt-ghost-rat"           "$STAGING/etc/init.d/norypt-ghost-rat"
 
 install -d "$STAGING/usr/share/norypt-ghost"
 install -m 0644 "$REPO/files/usr/share/norypt-ghost/tac_pool.json"  "$STAGING/usr/share/norypt-ghost/tac_pool.json"
@@ -189,6 +190,7 @@ uci -q commit wireless
 /etc/init.d/norypt-ghost-wireless enable
 /etc/init.d/norypt-ghost-sim-swap enable
 /etc/init.d/norypt-ghost-ttl enable
+/etc/init.d/norypt-ghost-rat enable
 
 # Touchscreen trigger: respect a preference saved by a previous install
 # (LuCI toggle persists it to UCI); default to enabled on fresh installs.
@@ -205,6 +207,7 @@ _with_discard CLEAN_APPLY
 [ -x /etc/init.d/gl_clients ] && /etc/init.d/gl_clients start 2>/dev/null
 
 /usr/bin/norypt-ghost install
+/etc/init.d/norypt-ghost-rat restart 2>/dev/null
 
 echo "norypt-ghost: installation complete. Rotate identity via: norypt-ghost rotate"
 exit 0
@@ -223,12 +226,14 @@ cat > "$CONTROL_DIR/prerm" <<'PRERM'
 /etc/init.d/norypt-ghost-sim-swap stop 2>/dev/null
 /etc/init.d/norypt-ghost-clean stop 2>/dev/null
 /etc/init.d/norypt-ghost-ttl stop 2>/dev/null
+/etc/init.d/norypt-ghost-rat stop 2>/dev/null
 
 /etc/init.d/norypt-ghost-touch disable 2>/dev/null
 /etc/init.d/norypt-ghost-wireless disable 2>/dev/null
 /etc/init.d/norypt-ghost-sim-swap disable 2>/dev/null
 /etc/init.d/norypt-ghost-clean disable 2>/dev/null
 /etc/init.d/norypt-ghost-ttl disable 2>/dev/null
+/etc/init.d/norypt-ghost-rat disable 2>/dev/null
 
 echo "norypt-ghost: removed — device keeps its current identity (no-retention model)."
 exit 0

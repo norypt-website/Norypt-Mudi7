@@ -451,16 +451,25 @@ RAT_LOCK_PERSIST() {
 # Lift the lock. Only for the user switching rat_lock off: no boot, install or
 # rotation path may ever loosen the modem mode.
 RAT_LOCK_LIFT() {
+    local slot
     [ -f "$_SLOT_MAP" ] && sed -i 's/\("network_mode": *\)"LTE:NR5G"/\1"AUTO"/g' "$_SLOT_MAP"
-    case "$(READ_RAT_MODE)" in
-        LTE:NR5G|NR5G:LTE) _at 'AT+QNWPREFCFG="mode_pref",AUTO' >/dev/null 2>&1 ;;
-    esac
+    for slot in 1 2; do
+        case "$(READ_RAT_MODE "$slot")" in
+            LTE:NR5G|NR5G:LTE) _set_rat_mode "$slot" AUTO ;;
+        esac
+    done
     logger -t norypt-ghost "2G/3G block switched off by the user"
 }
 
-# The modem's current mode_pref value, e.g. AUTO or LTE:NR5G.
+# mode_pref of one SIM slot (1, or 2 = SIM 2/eSIM), e.g. AUTO or LTE:NR5G. The
+# modem keeps a separate value per slot, also for an empty one.
 READ_RAT_MODE() {
-    _at 'AT+QNWPREFCFG="mode_pref"' 2>/dev/null | tr -d '\r' | sed -n 's/^+QNWPREFCFG: "mode_pref",//p'
+    gl_modem -B "$BUS" -U "${1:-1}" AT 'AT+QNWPREFCFG="mode_pref"' 2>/dev/null \
+        | tr -d '\r' | sed -n 's/^+QNWPREFCFG: "mode_pref",//p'
+}
+
+_set_rat_mode() {
+    gl_modem -B "$BUS" -U "$1" AT "AT+QNWPREFCFG=\"mode_pref\",$2" >/dev/null 2>&1
 }
 
 # True if a mode_pref value allows nothing older than 4G.
@@ -468,25 +477,48 @@ _rat_mode_safe() {
     printf '%s\n' "$1" | grep -qxE "$_RAT_SAFE"
 }
 
-# Lock the modem to 5G-NR + LTE (block 2G/3G downgrade), now and for every
+# Lock both SIM slots to 5G-NR + LTE (block 2G/3G downgrade), now and for every
 # later start. Controlled by norypt-ghost.options.rat_lock (default on); with
-# the option off, the mode is left alone. Logs and returns non-zero if the
-# modem or GL's stored setting does not end up in a safe mode.
+# the option off, the mode is left alone. Logs and returns non-zero if a slot
+# or GL's stored setting does not end up in a safe mode.
 RAT_LOCK_APPLY() {
-    local mode
+    local slot mode rc=0
     _opt_enabled rat_lock || { logger -t norypt-ghost "rat_lock disabled by option"; return 0; }
     RAT_LOCK_PERSIST
-    mode="$(READ_RAT_MODE)"
-    if ! _rat_mode_safe "$mode"; then
-        _at 'AT+QNWPREFCFG="mode_pref",LTE:NR5G' >/dev/null 2>&1
-        mode="$(READ_RAT_MODE)"
-    fi
-    if _rat_mode_safe "$mode" && _slot_modes_safe; then
-        logger -t norypt-ghost "RAT locked to $mode"
-        return 0
-    fi
-    logger -t norypt-ghost "RAT lock FAILED: modem mode is '${mode:-unreadable}'"
-    return 1
+    _slot_modes_safe || rc=1
+    for slot in 1 2; do
+        mode="$(READ_RAT_MODE "$slot")"
+        _rat_mode_safe "$mode" && continue
+        _set_rat_mode "$slot" LTE:NR5G
+        mode="$(READ_RAT_MODE "$slot")"
+        if _rat_mode_safe "$mode"; then
+            logger -t norypt-ghost "RAT lock: slot $slot set to $mode"
+        else
+            logger -t norypt-ghost "RAT lock FAILED: slot $slot mode is '${mode:-unreadable}'"
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
+# Keep the lock in place (service norypt-ghost-rat): every 2 s for the first
+# minutes, so it is on as soon as the modem answers, then every 15 s to catch a
+# later SIM insertion or a mode change. Does nothing while rat_lock is off.
+RAT_LOCK_GUARD() {
+    local n=0 slot mode bad
+    while :; do
+        if _opt_enabled rat_lock; then
+            bad=0
+            _slot_modes_safe || bad=1
+            for slot in 1 2; do
+                mode="$(READ_RAT_MODE "$slot")"
+                # An empty answer means the modem is not ready yet, not unsafe.
+                [ -z "$mode" ] || _rat_mode_safe "$mode" || bad=1
+            done
+            [ "$bad" = 0 ] || RAT_LOCK_APPLY
+        fi
+        if [ "$n" -lt 90 ]; then n=$((n + 1)); sleep 2; else sleep 15; fi
+    done
 }
 
 # ── MAC generation ───────────────────────────────────────────────────────────

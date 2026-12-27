@@ -106,10 +106,11 @@ class TestRatLock(unittest.TestCase):
     Runs the real library and LuCI backend against a stand-in modem."""
 
     MODEM = """#!/bin/sh
-for c; do :; done
-case "$c" in
-    *'"mode_pref",'*) [ -f "$NG_DIR/refuse" ] || echo "${c##*,}" > "$NG_DIR/mode"; echo OK ;;
-    *mode_pref*) echo "+QNWPREFCFG: \\"mode_pref\\",$(cat "$NG_DIR/mode")" ;;
+slot=; while [ "$1" != AT ]; do [ "$1" = -U ] && slot=$2; shift; done
+f="$NG_DIR/mode$slot"
+case "$2" in
+    *'"mode_pref",'*) [ -f "$NG_DIR/refuse$slot" ] || echo "${2##*,}" > "$f"; echo OK ;;
+    *mode_pref*) echo "+QNWPREFCFG: \\"mode_pref\\",$(cat "$f")" ;;
 esac
 """
 
@@ -140,17 +141,23 @@ esac
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
 
-    def state(self, modem, slot1, slot2, option="1"):
-        self.write(self.path("mode"), modem + "\n")
+    def state(self, modem, slot1, slot2, option="1", modem2=None):
+        self.write(self.path("mode1"), modem + "\n")
+        self.write(self.path("mode2"), (modem if modem2 is None else modem2) + "\n")
         self.write(self.map, '{"s1": {"network_mode": "%s", "band": {"mode": "AUTO"}}, '
                              '"s2": {"network_mode": "%s"}}' % (slot1, slot2))
         self.write(self.cfg, f"norypt-ghost.options=x\nnorypt-ghost.options.rat_lock={option}\n")
 
     def result(self):
-        with open(self.path("mode"), encoding="utf-8") as m, open(self.map, encoding="utf-8") as f:
+        modes = []
+        for slot in "12":
+            with open(self.path("mode" + slot), encoding="utf-8") as m:
+                modes.append(m.read().strip())
+        self.assertEqual(modes[0], modes[1], "SIM slots differ")
+        with open(self.map, encoding="utf-8") as f:
             text = f.read()
             self.assertIn('"band": {"mode": "AUTO"}', text, "unrelated setting touched")
-            return [m.read().strip()] + re.findall(r'"network_mode": "([^"]*)"', text)
+            return modes[:1] + re.findall(r'"network_mode": "([^"]*)"', text)
 
     def call(self, code):
         return subprocess.run(["sh", "-c", f". {self.functions}\n{code}"], env=self.env,
@@ -187,11 +194,50 @@ esac
         self.assertEqual(self.result(), ["AUTO"] * 3)
 
     def test_luci_reports_a_refused_lock(self):
-        self.write(self.path("refuse"), "")
-        res = self.luci(1)
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("NOT active", res.stdout)
-        self.assertNotIn("saved", res.stdout)
+        for slot in "12":   # one refusing slot is enough
+            self.state("AUTO", "AUTO", "AUTO")
+            self.write(self.path("refuse" + slot), "")
+            res = self.luci(1)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("NOT active", res.stdout)
+            self.assertNotIn("saved", res.stdout)
+            os.remove(self.path("refuse" + slot))
+
+    def test_second_slot_is_locked_too(self):
+        self.state("LTE:NR5G", "LTE:NR5G", "LTE:NR5G", modem2="AUTO")
+        self.assertEqual(self.call("RAT_LOCK_APPLY"), 0)
+        self.assertEqual(self.result(), ["LTE:NR5G"] * 3)
+        self.state("LTE:NR5G", "LTE:NR5G", "LTE:NR5G", modem2="AUTO")
+        self.guard()
+        self.assertEqual(self.result(), ["LTE:NR5G"] * 3)
+
+    def guard(self):
+        """Run the guard service's loop for a moment."""
+        with self.assertRaises(subprocess.TimeoutExpired):   # it must keep running
+            subprocess.run(["sh", "-c", f". {self.functions}\nRAT_LOCK_GUARD"], env=self.env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1, check=False)
+
+    def test_guard_locks_a_modem_that_starts_in_auto(self):
+        self.state("AUTO", "LTE:NR5G", "LTE:NR5G")
+        self.guard()
+        self.assertEqual(self.result(), ["LTE:NR5G"] * 3)
+
+    def test_guard_respects_the_option(self):
+        self.state("AUTO", "AUTO", "AUTO", option="0")
+        self.guard()
+        self.assertEqual(self.result(), ["AUTO"] * 3)
+
+    def test_guard_waits_for_a_silent_modem(self):
+        self.state("", "LTE:NR5G", "LTE")
+        self.guard()
+        self.assertEqual(self.result(), ["", "LTE:NR5G", "LTE"])
+
+    def test_both_builds_ship_and_start_the_guard(self):
+        for build in ("build-ipk.sh", "Makefile"):
+            text = read(build)
+            self.assertRegex(text, r"files/etc/init\.d/norypt-ghost-rat")
+            for action in ("enable", "restart", "stop", "disable"):
+                self.assertIn(f"/etc/init.d/norypt-ghost-rat {action}", text, build)
 
     def test_applied_before_the_cellular_manager_starts(self):
         self.assertIn("RAT_LOCK_PERSIST", read("files/etc/init.d/norypt-ghost-clean"))

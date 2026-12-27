@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# Norypt Ghost — keeps the 2G/3G block active on the modem
+#
+# The modem comes up in AUTO after a full restart. GL's cellular manager only
+# sends its stored mode again when a SIM is in use, so without this service a
+# device restarted without a SIM runs unblocked. Starts right after the manager
+# (S23) and applies the lock as soon as the modem answers AT commands.
+
+# shellcheck disable=SC2034
+START=24
+# shellcheck disable=SC2034
+STOP=20
+# shellcheck disable=SC2034
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /bin/sh -c '. /lib/norypt-ghost/functions.sh; RAT_LOCK_GUARD'
+    procd_set_param respawn 30 5 0
+    procd_close_instance
+}
