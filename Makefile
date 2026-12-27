@@ -70,6 +70,7 @@ define Package/norypt-ghost/install
 	$(INSTALL_BIN) ./files/etc/init.d/norypt-ghost-clean      $(1)/etc/init.d/norypt-ghost-clean
 	$(INSTALL_BIN) ./files/etc/init.d/norypt-ghost-touch         $(1)/etc/init.d/norypt-ghost-touch
 	$(INSTALL_BIN) ./files/etc/init.d/norypt-ghost-ttl           $(1)/etc/init.d/norypt-ghost-ttl
+	$(INSTALL_BIN) ./files/etc/init.d/norypt-ghost-rat           $(1)/etc/init.d/norypt-ghost-rat
 
 	$(INSTALL_DIR) $(1)/usr/share/norypt-ghost
 	$(INSTALL_DATA) ./files/usr/share/norypt-ghost/tac_pool.json $(1)/usr/share/norypt-ghost/tac_pool.json
@@ -182,6 +183,7 @@ uci -q commit wireless
 /etc/init.d/norypt-ghost-wireless enable
 /etc/init.d/norypt-ghost-sim-swap enable
 /etc/init.d/norypt-ghost-ttl enable
+/etc/init.d/norypt-ghost-rat enable
 
 # Touchscreen trigger: respect a preference saved by a previous install
 # (LuCI toggle persists it to UCI); default to enabled on fresh installs.
@@ -201,6 +203,7 @@ _with_discard CLEAN_APPLY
 
 # Setup only — no-retention model, no factory capture.
 /usr/bin/norypt-ghost install
+/etc/init.d/norypt-ghost-rat restart 2>/dev/null
 
 echo "norypt-ghost: installation complete. Rotate identity via: norypt-ghost rotate"
 exit 0
@@ -217,12 +220,14 @@ define Package/norypt-ghost/prerm
 /etc/init.d/norypt-ghost-sim-swap stop 2>/dev/null
 /etc/init.d/norypt-ghost-clean stop 2>/dev/null
 /etc/init.d/norypt-ghost-ttl stop 2>/dev/null
+/etc/init.d/norypt-ghost-rat stop 2>/dev/null
 
 /etc/init.d/norypt-ghost-touch disable 2>/dev/null
 /etc/init.d/norypt-ghost-wireless disable 2>/dev/null
 /etc/init.d/norypt-ghost-sim-swap disable 2>/dev/null
 /etc/init.d/norypt-ghost-clean disable 2>/dev/null
 /etc/init.d/norypt-ghost-ttl disable 2>/dev/null
+/etc/init.d/norypt-ghost-rat disable 2>/dev/null
 
 echo "norypt-ghost: removed — device keeps its current identity (no-retention model)."
 exit 0
